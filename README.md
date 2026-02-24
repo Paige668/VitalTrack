@@ -2,13 +2,13 @@
 
 A modern, cross-platform health tracking application built with **React Native (Expo)** and **Firebase**, designed to demonstrate a scalable, serverless architecture for healthcare solutions.
 
-This project serves as a technical showcase for the **Yazen Health** Full-Stack Engineer role, highlighting proficiency in mobile development, cloud infrastructure, and data security.
+This project demonstrates proficiency in mobile development, cloud infrastructure, and data security, serving as a technical showcase of modern full-stack capabilities.
 
 ## 📱 Features
 
 -   **Authentication & Security**:
     -   Secure Email/Password Sign-up & Login using Firebase Auth.
-    -   **Row-Level Security (RLS)** via Firestore Security Rules, ensuring strict data privacy (patients can only access their own records).
+    -   **Per-user Access Control**: Enforced by Firestore Security Rules (users can only read/write their own records).
 -   **Health Tracking**:
     -   **Add Entry**: Log daily weight and mood notes.
     -   **Delete Entry**: Long-press any history item to delete incorrect records.
@@ -18,7 +18,14 @@ This project serves as a technical showcase for the **Yazen Health** Full-Stack 
     -   **Dashboard**: Displays current weight and calculated **BMI (Body Mass Index)**.
     -   **Smart Indicators**: Color-coded BMI indicators (Underweight/Normal/Overweight/Obese) for instant health status assessment.
 -   **Backend Logic**:
-    -   **Serverless Cloud Functions** (ready-to-deploy) for automated background processing (e.g., aggregating weight data, sending reminders).
+    -   **Cloud Functions (Node.js)**: Scaffold for background processing (e.g., updating aggregates, scheduled reminders), designed to be deployable as the next step.
+
+## 💡 Engineering Highlights
+
+-   **Real-time Synchronization**: Implemented via Firestore `onSnapshot` for responsive UX with predictable state updates.
+-   **NoSQL Modeling**: Optimized for read-heavy mobile flows using denormalized `users/{userId}` + `weight_logs` subcollections.
+-   **Security-First Approach**: Applied least-privilege rules and authenticated access patterns.
+-   **UX/UI Considerations**: Includes loading/empty/error states and input validation for a smooth, forgiving user experience.
 
 ## 🛠 Tech Stack
 
@@ -89,7 +96,8 @@ The database is designed for read-heavy mobile usage using **denormalization**:
 -   **Sub-collection `weight_logs`**: Stores individual historical entries.
 
 ### Security Rules
-Strict Firestore rules ensure data isolation:
+Strict Firestore rules ensure data isolation (rules also validate document ownership and restrict writes to expected fields):
+
 ```javascript
 match /users/{userId} {
   allow read, write: if request.auth != null && request.auth.uid == userId;
