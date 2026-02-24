@@ -1,0 +1,42 @@
+# Expo
+.expo/
+dist/
+web-build/
+
+# Native
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Node modules
+node_modules/
+
+# MacOS
+.DS_Store
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Editor directories and files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Temporary files
+npm
+package-lock.json # Only if you prefer yarn.lock, otherwise keep it. For this project we use npm so we keep it usually, but sometimes people ignore it. I will keep it un-ignored by default but list it here commented out.
+# package-lock.json
+
+# TypeScript
+*.tsbuildinfo
