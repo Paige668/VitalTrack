@@ -1,11 +1,11 @@
 // src/screens/DashboardScreen.tsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useMemo, useCallback } from "react";
 import { View, Text, FlatList, Button, StyleSheet, ActivityIndicator, TouchableOpacity, Dimensions, Alert } from "react-native";
 import { useAuth } from "../contexts/AuthContext";
 import { db, auth } from "../config/firebase";
-import { collection, query, orderBy, onSnapshot, limit, Timestamp, doc, deleteDoc } from "firebase/firestore";
+import { collection, query, orderBy, onSnapshot, limit, doc, deleteDoc } from "firebase/firestore";
 import { signOut } from "firebase/auth";
-import { WeightLog, UserProfile } from "../types";
+import { WeightLog, UserProfile, WeightTrend } from "../types";
 import { router } from "expo-router";
 import { LineChart } from "react-native-chart-kit";
 
@@ -14,31 +14,41 @@ export default function DashboardScreen() {
   const [logs, setLogs] = useState<WeightLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [chartData, setChartData] = useState<{ labels: string[], datasets: { data: number[] }[] } | null>(null);
 
-  const handleSignOut = async () => {
+  // Derive chart data from logs using useMemo to avoid recomputing on every render
+  const chartData = useMemo(() => {
+    if (logs.length === 0) return null;
+    const chartSourceData = logs.slice(0, 7);
+    const reversedData = [...chartSourceData].reverse();
+    const labels = reversedData.map((log) => {
+      if (!log.createdAt?.toDate) return "";
+      const date = log.createdAt.toDate();
+      return `${date.getMonth() + 1}/${date.getDate()}`;
+    });
+    const dataPoints = reversedData.map((log) => log.weight);
+    return { labels, datasets: [{ data: dataPoints }] };
+  }, [logs]);
+
+  const handleSignOut = useCallback(async () => {
     try {
       await signOut(auth);
-      // AuthContext will automatically redirect to Login screen
     } catch (error) {
       console.error("Sign Out Error:", error);
     }
-  };
+  }, []);
 
-  const handleDeleteLog = (logId: string) => {
+  const handleDeleteLog = useCallback((logId: string) => {
     if (!user) return;
-    
     Alert.alert(
       "Delete Entry",
       "Are you sure you want to delete this weight log?",
       [
         { text: "Cancel", style: "cancel" },
-        { 
-          text: "Delete", 
+        {
+          text: "Delete",
           style: "destructive",
           onPress: async () => {
             try {
-              // Delete the document from Firestore
               const logDocRef = doc(db, "users", user.uid, "weight_logs", logId);
               await deleteDoc(logDocRef);
               Alert.alert("Success", "Entry deleted");
@@ -46,16 +56,16 @@ export default function DashboardScreen() {
               console.error("Delete Error:", error);
               Alert.alert("Error", "Could not delete entry");
             }
-          }
-        }
+          },
+        },
       ]
     );
-  };
+  }, [user]);
 
   useEffect(() => {
     if (!user) return;
 
-    // 1. Real-time listener for user profile updates
+    // 1. Real-time listener for user profile (BMI, trend, 7d-avg)
     const userDocRef = doc(db, "users", user.uid);
     const userUnsub = onSnapshot(userDocRef, (docSnap) => {
       if (docSnap.exists()) {
@@ -63,59 +73,44 @@ export default function DashboardScreen() {
       }
     });
 
-    // 2. Real-time listener for weight history logs
+    // 2. Real-time listener for weight history logs (latest 20)
     const logsColRef = collection(db, "users", user.uid, "weight_logs");
-    
-    // Construct query to get the latest 20 entries
-    const q = query(logsColRef, orderBy("createdAt", "desc"), limit(20)); // Limit to 20 for history list
+    const q = query(logsColRef, orderBy("createdAt", "desc"), limit(20));
 
     const logsUnsub = onSnapshot(q, (snapshot) => {
-      const logData: WeightLog[] = [];
-      snapshot.forEach((doc) => {
-        const data = doc.data();
-        logData.push({ 
-          id: doc.id, 
-          weight: data.weight,
-          note: data.note,
-          createdAt: data.createdAt 
-        } as WeightLog);
-      });
+      const logData: WeightLog[] = snapshot.docs.map((d) => ({
+        id: d.id,
+        weight: d.data().weight,
+        note: d.data().note,
+        createdAt: d.data().createdAt,
+      }));
       setLogs(logData);
-      
-      // Process data for chart (needs to be in chronological order: oldest -> newest)
-      // Only chart the latest 7-10 entries to avoid overcrowding
-      if (logData.length > 0) {
-        // Take a slice for the chart (e.g., last 7 entries)
-        const chartSourceData = logData.slice(0, 7);
-        const reversedData = [...chartSourceData].reverse();
-        
-        const labels = reversedData.map(log => {
-          if (!log.createdAt?.toDate) return "";
-          const date = log.createdAt.toDate();
-          return `${date.getMonth() + 1}/${date.getDate()}`;
-        });
-        const dataPoints = reversedData.map(log => log.weight);
-        
-        setChartData({
-          labels,
-          datasets: [{ data: dataPoints }]
-        });
-      } else {
-        setChartData(null);
-      }
-
       setLoading(false);
     }, (error) => {
       console.error("Snapshot Error:", error);
       setLoading(false);
     });
 
-    // Cleanup listeners on unmount
     return () => {
       userUnsub();
       logsUnsub();
     };
   }, [user]);
+
+  const renderItem = useCallback(({ item }: { item: WeightLog }) => (
+    <TouchableOpacity
+      onLongPress={() => handleDeleteLog(item.id)}
+      activeOpacity={0.7}
+    >
+      <View style={styles.card}>
+        <Text style={styles.weight}>{item.weight} kg</Text>
+        {item.note ? <Text style={styles.note}>{item.note}</Text> : null}
+        <Text style={styles.date}>
+          {item.createdAt?.toDate ? item.createdAt.toDate().toLocaleDateString() : "Just now"}
+        </Text>
+      </View>
+    </TouchableOpacity>
+  ), [handleDeleteLog]);
 
   if (loading) {
     return (
@@ -125,24 +120,9 @@ export default function DashboardScreen() {
     );
   }
 
-  const renderItem = ({ item }: { item: WeightLog }) => (
-    <TouchableOpacity 
-      onLongPress={() => handleDeleteLog(item.id)}
-      activeOpacity={0.7}
-    >
-      <View style={styles.card}>
-        <Text style={styles.weight}>{item.weight} kg</Text>
-        {item.note ? <Text style={styles.note}>{item.note}</Text> : null}
-        <Text style={styles.date}>
-          {item.createdAt?.toDate ? item.createdAt.toDate().toLocaleDateString() : 'Just now'}
-        </Text>
-      </View>
-    </TouchableOpacity>
-  );
-
   return (
     <View style={styles.container}>
-      {/* Header Section with User Greeting & Sign Out */}
+      {/* Header Section */}
       <View style={styles.header}>
         <View style={styles.headerTop}>
           <Text style={styles.greeting}>Hello, {user?.email}</Text>
@@ -151,20 +131,31 @@ export default function DashboardScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* User Stats: Current Weight & BMI */}
+        {/* User Stats: Weight, BMI, Trend */}
         {userProfile && (
           <View style={styles.stats}>
             <View style={styles.statBox}>
               <Text style={styles.statLabel}>Current Weight</Text>
-              <Text style={styles.statValue}>{userProfile.currentWeight || '--'} kg</Text>
+              <Text style={styles.statValue}>{userProfile.currentWeight ?? "--"} kg</Text>
             </View>
             <View style={styles.statBox}>
               <Text style={styles.statLabel}>Current BMI</Text>
-              <Text style={[styles.statValue, { color: getBMIColor(userProfile.currentBMI || 0) }]}>
-                {userProfile.currentBMI || '--'}
+              <Text style={[styles.statValue, { color: getBMIColor(userProfile.currentBMI ?? 0) }]}>
+                {userProfile.currentBMI ?? "--"}
               </Text>
             </View>
+            {userProfile.weightTrend && (
+              <View style={styles.statBox}>
+                <Text style={styles.statLabel}>7-Day Trend</Text>
+                <Text style={[styles.statValue, { color: getTrendColor(userProfile.weightTrend) }]}>
+                  {getTrendLabel(userProfile.weightTrend)}
+                </Text>
+              </View>
+            )}
           </View>
+        )}
+        {userProfile?.avgWeight7d !== undefined && (
+          <Text style={styles.avgText}>7-day avg: {userProfile.avgWeight7d} kg</Text>
         )}
       </View>
 
@@ -221,29 +212,41 @@ export default function DashboardScreen() {
   );
 }
 
-// Helper function to determine BMI color coding
 const getBMIColor = (bmi: number) => {
   if (bmi === 0) return "#000";
-  if (bmi < 18.5) return "#FFA500"; // Underweight
-  if (bmi < 25) return "#4CAF50";   // Normal
-  if (bmi < 30) return "#FFC107";   // Overweight
-  return "#F44336";                 // Obese
+  if (bmi < 18.5) return "#FFA500";
+  if (bmi < 25) return "#4CAF50";
+  if (bmi < 30) return "#FFC107";
+  return "#F44336";
+};
+
+const getTrendColor = (trend: WeightTrend) => {
+  if (trend === "increasing") return "#F44336";
+  if (trend === "decreasing") return "#4CAF50";
+  return "#888";
+};
+
+const getTrendLabel = (trend: WeightTrend) => {
+  if (trend === "increasing") return "↑ Rising";
+  if (trend === "decreasing") return "↓ Falling";
+  return "→ Stable";
 };
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 20, backgroundColor: "#f5f5f5" },
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  header: { marginBottom: 10, marginTop: 40 }, // Reduced margin since chart is below
+  header: { marginBottom: 10, marginTop: 40 },
   headerTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 15 },
-  greeting: { fontSize: 18, fontWeight: "bold", maxWidth: '70%' },
+  greeting: { fontSize: 18, fontWeight: "bold", maxWidth: "70%" },
   logoutButton: { padding: 8, backgroundColor: "#FF3B30", borderRadius: 5 },
   logoutText: { color: "#fff", fontWeight: "600", fontSize: 12 },
-  stats: { flexDirection: "row", justifyContent: "space-between", marginBottom: 20 },
-  statBox: { backgroundColor: "#fff", padding: 15, borderRadius: 10, flex: 0.48, alignItems: "center", elevation: 2 },
-  statLabel: { fontSize: 14, color: "#666" },
-  statValue: { fontSize: 22, fontWeight: "bold", marginTop: 5 },
+  stats: { flexDirection: "row", justifyContent: "space-between", marginBottom: 8, gap: 8 },
+  statBox: { backgroundColor: "#fff", padding: 12, borderRadius: 10, flex: 1, alignItems: "center", elevation: 2 },
+  statLabel: { fontSize: 12, color: "#666" },
+  statValue: { fontSize: 20, fontWeight: "bold", marginTop: 4 },
+  avgText: { fontSize: 13, color: "#888", textAlign: "center", marginBottom: 12 },
   sectionTitle: { fontSize: 18, fontWeight: "600", marginBottom: 5, marginTop: 10 },
-  helperText: { fontSize: 12, color: "#999", marginBottom: 10, fontStyle: 'italic' },
+  helperText: { fontSize: 12, color: "#999", marginBottom: 10, fontStyle: "italic" },
   list: { paddingBottom: 80 },
   card: { backgroundColor: "#fff", padding: 15, borderRadius: 8, marginBottom: 10, elevation: 1 },
   weight: { fontSize: 18, fontWeight: "bold" },
@@ -251,5 +254,5 @@ const styles = StyleSheet.create({
   date: { fontSize: 12, color: "#999", marginTop: 5, textAlign: "right" },
   emptyText: { textAlign: "center", color: "#999", marginTop: 20 },
   fabContainer: { position: "absolute", bottom: 40, right: 20, left: 20 },
-  chartContainer: { marginBottom: 20, alignItems: 'center' }
+  chartContainer: { marginBottom: 20, alignItems: "center" },
 });

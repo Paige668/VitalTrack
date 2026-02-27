@@ -1,34 +1,58 @@
 // src/screens/AddWeightScreen.tsx
 import React, { useState } from 'react';
-import { View, TextInput, Button, StyleSheet, Alert, Text, TouchableOpacity } from 'react-native';
+import { View, TextInput, Button, StyleSheet, Alert, Text } from 'react-native';
 import { db, auth } from '../config/firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { router } from 'expo-router';
+import { z } from 'zod';
+
+const weightLogSchema = z.object({
+  weight: z
+    .number({ invalid_type_error: 'Weight must be a valid number' })
+    .min(20, 'Weight must be at least 20 kg')
+    .max(300, 'Weight must be less than 300 kg'),
+  note: z
+    .string()
+    .max(200, 'Note must be less than 200 characters')
+    .optional(),
+});
 
 export default function AddWeightScreen() {
   const [weight, setWeight] = useState('');
   const [note, setNote] = useState('');
   const [loading, setLoading] = useState(false);
+  const [errors, setErrors] = useState<{ weight?: string; note?: string }>({});
 
   const handleSave = async () => {
     if (!auth.currentUser) return;
-    if (!weight) {
-      Alert.alert('Error', 'Please enter your weight');
+
+    const parsed = weightLogSchema.safeParse({
+      weight: parseFloat(weight),
+      note: note || undefined,
+    });
+
+    if (!parsed.success) {
+      const fieldErrors: { weight?: string; note?: string } = {};
+      parsed.error.errors.forEach((err) => {
+        const field = err.path[0] as 'weight' | 'note';
+        fieldErrors[field] = err.message;
+      });
+      setErrors(fieldErrors);
       return;
     }
 
+    setErrors({});
     setLoading(true);
     try {
-      // Add a new document to the "weight_logs" subcollection under the current user
       await addDoc(collection(db, 'users', auth.currentUser.uid, 'weight_logs'), {
-        weight: parseFloat(weight),
-        note: note,
-        createdAt: serverTimestamp(), // Use server timestamp for consistency
+        weight: parsed.data.weight,
+        note: parsed.data.note ?? '',
+        createdAt: serverTimestamp(),
       });
       Alert.alert("Success", "Weight logged!");
       setWeight('');
       setNote('');
-      router.back(); // Navigate back to the dashboard
+      router.back();
     } catch (error: any) {
       console.error(error);
       Alert.alert("Error", error.message);
@@ -44,23 +68,25 @@ export default function AddWeightScreen() {
         placeholder="e.g. 75.5"
         keyboardType="numeric"
         value={weight}
-        onChangeText={setWeight}
-        style={styles.input}
+        onChangeText={(v) => { setWeight(v); setErrors((e) => ({ ...e, weight: undefined })); }}
+        style={[styles.input, errors.weight ? styles.inputError : null]}
       />
-      
+      {errors.weight ? <Text style={styles.errorText}>{errors.weight}</Text> : null}
+
       <Text style={styles.label}>Notes (Optional)</Text>
       <TextInput
         placeholder="How do you feel today?"
         value={note}
-        onChangeText={setNote}
-        style={[styles.input, styles.textArea]}
+        onChangeText={(v) => { setNote(v); setErrors((e) => ({ ...e, note: undefined })); }}
+        style={[styles.input, styles.textArea, errors.note ? styles.inputError : null]}
         multiline
         numberOfLines={4}
       />
-      
-      <Button 
-        title={loading ? "Saving..." : "Log Weight"} 
-        onPress={handleSave} 
+      {errors.note ? <Text style={styles.errorText}>{errors.note}</Text> : null}
+
+      <Button
+        title={loading ? "Saving..." : "Log Weight"}
+        onPress={handleSave}
         disabled={loading}
       />
     </View>
@@ -70,13 +96,15 @@ export default function AddWeightScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 20, backgroundColor: '#fff' },
   label: { fontSize: 16, marginBottom: 5, fontWeight: '500' },
-  input: { 
-    borderWidth: 1, 
-    borderColor: '#ddd', 
-    borderRadius: 8, 
-    padding: 12, 
-    fontSize: 16, 
-    marginBottom: 20 
+  input: {
+    borderWidth: 1,
+    borderColor: '#ddd',
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 16,
+    marginBottom: 4,
   },
-  textArea: { height: 100, textAlignVertical: 'top' }
+  inputError: { borderColor: '#FF3B30' },
+  errorText: { color: '#FF3B30', fontSize: 13, marginBottom: 14 },
+  textArea: { height: 100, textAlignVertical: 'top' },
 });
