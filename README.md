@@ -10,33 +10,36 @@ This project demonstrates proficiency in mobile development, cloud infrastructur
     -   Secure Email/Password Sign-up & Login using Firebase Auth.
     -   **Per-user Access Control**: Enforced by Firestore Security Rules (users can only read/write their own records).
 -   **Health Tracking**:
-    -   **Add Entry**: Log daily weight and mood notes.
+    -   **Add Entry**: Log daily weight and mood notes with **Zod schema validation** (range checks, length limits) and inline field-level error messages.
     -   **Delete Entry**: Long-press any history item to delete incorrect records.
     -   Real-time data synchronization across devices using Firestore listeners (`onSnapshot`).
 -   **Data Visualization**:
-    -   **Interactive Charts**: Visualizes weight trends over the last 7 days using `react-native-chart-kit` (SVG-based).
-    -   **Dashboard**: Displays current weight and calculated **BMI (Body Mass Index)**.
-    -   **Smart Indicators**: Color-coded BMI indicators (Underweight/Normal/Overweight/Obese) for instant health status assessment.
+    -   **Interactive Charts**: Visualizes weight trends over the last 7 days using `react-native-chart-kit` (SVG-based), with chart data derived via `useMemo` to avoid redundant computation.
+    -   **Dashboard**: Displays current weight, calculated **BMI**, **7-day rolling average**, and a **trend indicator** (↑ Rising / ↓ Falling / → Stable).
+    -   **Smart Indicators**: Color-coded BMI indicators (Underweight / Normal / Overweight / Obese) for instant health status assessment.
 -   **Backend Logic**:
-    -   **Cloud Functions (Node.js)**: Scaffold for background processing (e.g., updating aggregates, scheduled reminders), designed to be deployable as the next step.
+    -   **Cloud Functions (Node.js)**: Firestore-triggered function that validates incoming data with **Zod**, auto-calculates BMI, and runs **7-day trend analysis** (average weight + trend direction) on every new log entry.
 
 ## 💡 Engineering Highlights
 
 -   **Real-time Synchronization**: Implemented via Firestore `onSnapshot` for responsive UX with predictable state updates.
--   **NoSQL Modeling**: Optimized for read-heavy mobile flows using denormalized `users/{userId}` + `weight_logs` subcollections.
--   **Security-First Approach**: Applied least-privilege rules and authenticated access patterns.
--   **UX/UI Considerations**: Includes loading/empty/error states and input validation for a smooth, forgiving user experience.
+-   **NoSQL Modeling**: Optimized for read-heavy mobile flows using denormalized `users/{userId}` + `weight_logs` subcollections. Aggregates (BMI, trend, 7-day avg) are written back to the user document by Cloud Functions for instant client reads.
+-   **Schema Validation at Every Layer**: `Zod` enforces data contracts on both the client (form submission) and the server (Cloud Function input), ensuring only valid data ever reaches Firestore.
+-   **Render Performance**: `useMemo` memoizes chart data derivation; `useCallback` stabilizes event handlers and `FlatList` render functions to prevent unnecessary re-renders on low-end devices.
+-   **Security-First Approach**: Applied least-privilege Firestore rules with authenticated access patterns, backed by server-side Zod validation as a second line of defence.
+-   **UX/UI Considerations**: Includes loading/empty/error states and inline validation feedback for a smooth, forgiving user experience.
 
 ## 🛠 Tech Stack
 
 -   **Frontend**: React Native, Expo (SDK 54), TypeScript
 -   **Routing**: Expo Router (v4) - File-based routing
+-   **Validation**: `Zod` — client-side form validation & server-side Cloud Function input validation
 -   **Visualization**: `react-native-chart-kit`, `react-native-svg`
 -   **Backend (BaaS)**: Firebase
     -   **Authentication**: User identity management
     -   **Cloud Firestore**: NoSQL real-time database
-    -   **Cloud Functions**: Serverless Node.js triggers
--   **State Management**: React Context API + Hooks
+    -   **Cloud Functions**: Serverless Node.js triggers (BMI calculation, trend analysis)
+-   **State Management**: React Context API + Hooks (`useMemo`, `useCallback`)
 
 ## 📂 Project Structure
 
@@ -50,8 +53,8 @@ VitalTrack/
 │   ├── config/           # Firebase initialization & config
 │   ├── contexts/         # React Contexts (Global Auth State)
 │   ├── screens/          # UI Components & Screens
-│   └── types/            # TypeScript interfaces & models
-├── functions/            # Firebase Cloud Functions (Backend Logic)
+│   └── types/            # TypeScript interfaces & models (WeightLog, UserProfile, WeightTrend)
+├── functions/            # Firebase Cloud Functions (BMI calculation, trend analysis)
 └── firestore.rules       # Database Security Rules
 ```
 
@@ -92,8 +95,18 @@ VitalTrack/
 ### Database Schema (NoSQL)
 The database is designed for read-heavy mobile usage using **denormalization**:
 
--   **Collection `users`**: Stores user profile and aggregate data (Current Weight, BMI).
+-   **Collection `users`**: Stores user profile and computed aggregates (current weight, BMI, 7-day average, weight trend). These fields are kept up-to-date by Cloud Functions on every new log entry, enabling instant dashboard reads without extra queries.
 -   **Sub-collection `weight_logs`**: Stores individual historical entries.
+
+### Data Validation Strategy
+
+Validation is enforced at two independent layers:
+
+| Layer | Tool | Scope |
+|---|---|---|
+| Client (form) | `Zod` | Weight range (20–300 kg), note length (max 200 chars) |
+| Server (Cloud Function) | `Zod` | Same schema applied to raw Firestore document data before processing |
+| Database | Firestore Security Rules | Authentication & per-user document ownership |
 
 ### Security Rules
 Strict Firestore rules ensure data isolation (rules also validate document ownership and restrict writes to expected fields):
