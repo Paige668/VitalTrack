@@ -8,10 +8,14 @@ export interface WeightLog {
   createdAt: Timestamp;
 }
 
+export type WeightTrend = "increasing" | "decreasing" | "stable";
+
 export interface UserProfile {
   uid: string;
   email: string;
   currentWeight: number;
   currentBMI: number;
   lastUpdated: Timestamp;
+  weightTrend?: WeightTrend;
+  avgWeight7d?: number;
 }
