@@ -18,4 +18,8 @@ export interface UserProfile {
   lastUpdated: Timestamp;
   weightTrend?: WeightTrend;
   avgWeight7d?: number;
+  expoPushToken?: string;
+  notificationsEnabled?: boolean;
+  reminderHour?: number;
+  reminderMinute?: number;
 }
