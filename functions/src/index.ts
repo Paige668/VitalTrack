@@ -16,24 +16,63 @@ const weightLogSchema = z.object({
 
 function calcTrend(weights: number[]): WeightTrend {
   if (weights.length < 2) return "stable";
-  // weights are in desc order (newest first), so weights[0] is newest
-  const newest = weights[0];
-  const oldest = weights[weights.length - 1];
-  const delta = newest - oldest;
+  const delta = weights[0] - weights[weights.length - 1];
   if (delta > 0.5) return "increasing";
   if (delta < -0.5) return "decreasing";
   return "stable";
 }
 
-// Trigger: When a new weight log is created
-// Validates input with Zod, calculates BMI, and runs 7-day trend analysis
+/**
+ * Sends a push notification via the Expo Push API.
+ */
+async function sendExpoPush(token: string, title: string, body: string): Promise<void> {
+  const message = { to: token, sound: "default", title, body };
+  const res = await fetch("https://exp.host/--/api/v2/push/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(message),
+  });
+  const json = await res.json() as { data?: { status: string } };
+  if (json.data?.status !== "ok") {
+    console.warn("Expo Push API response:", JSON.stringify(json));
+  }
+}
+
+/**
+ * Checks if the user has logged weight on each of the last N consecutive calendar days.
+ */
+async function checkStreak(userId: string, days: number): Promise<boolean> {
+  const now = new Date();
+  for (let i = 1; i <= days; i++) {
+    const dayStart = new Date(now);
+    dayStart.setDate(now.getDate() - i);
+    dayStart.setHours(0, 0, 0, 0);
+
+    const dayEnd = new Date(dayStart);
+    dayEnd.setHours(23, 59, 59, 999);
+
+    const snap = await db
+      .collection(`users/${userId}/weight_logs`)
+      .where("createdAt", ">=", admin.firestore.Timestamp.fromDate(dayStart))
+      .where("createdAt", "<=", admin.firestore.Timestamp.fromDate(dayEnd))
+      .limit(1)
+      .get();
+
+    if (snap.empty) return false;
+  }
+  return true;
+}
+
+// ─── Trigger: on new weight log ──────────────────────────────────────────────
+// Validates with Zod, calculates BMI, runs 7-day trend analysis,
+// and fires milestone push notifications when thresholds are reached.
 export const onWeightLogCreated = functions.firestore
   .document("users/{userId}/weight_logs/{logId}")
   .onCreate(async (snapshot, context) => {
     const newData = snapshot.data();
     const userId = context.params.userId;
 
-    // 1. Validate incoming data with Zod
+    // 1. Validate with Zod
     const parseResult = weightLogSchema.safeParse(newData);
     if (!parseResult.success) {
       console.error("Invalid weight log data:", parseResult.error.flatten());
@@ -42,16 +81,15 @@ export const onWeightLogCreated = functions.firestore
     const { weight: newWeight } = parseResult.data;
 
     try {
-      // 2. Get user profile to find height
       const userRef = db.doc(`users/${userId}`);
       const userDoc = await userRef.get();
-      // Default height 1.75m if not set (users would set this on profile setup)
-      const heightM: number = userDoc.data()?.height ?? 1.75;
+      const userData = userDoc.data() ?? {};
+      const heightM: number = userData.height ?? 1.75;
 
-      // 3. Calculate BMI: weight (kg) / [height (m)]²
+      // 2. BMI
       const roundedBMI = parseFloat((newWeight / (heightM * heightM)).toFixed(2));
 
-      // 4. 7-day trend analysis: fetch the latest 7 logs (including current one)
+      // 3. 7-day trend analysis
       const logsSnap = await db
         .collection(`users/${userId}/weight_logs`)
         .orderBy("createdAt", "desc")
@@ -67,7 +105,14 @@ export const onWeightLogCreated = functions.firestore
         (recentWeights.reduce((sum, w) => sum + w, 0) / recentWeights.length).toFixed(2)
       );
 
-      // 5. Update user profile with all computed aggregates (denormalization)
+      // 4. Total log count (for first-log milestone)
+      const countSnap = await db
+        .collection(`users/${userId}/weight_logs`)
+        .count()
+        .get();
+      const totalLogs = countSnap.data().count;
+
+      // 5. Persist aggregates
       await userRef.set({
         currentWeight: newWeight,
         currentBMI: roundedBMI,
@@ -78,13 +123,65 @@ export const onWeightLogCreated = functions.firestore
 
       console.log(
         `Updated user ${userId}: Weight=${newWeight}kg, BMI=${roundedBMI}, ` +
-        `Trend=${trend}, 7d-avg=${avgWeight7d}kg`
+        `Trend=${trend}, 7d-avg=${avgWeight7d}kg, totalLogs=${totalLogs}`
       );
+
+      // 6. Milestone push notifications
+      const pushToken: string | undefined = userData.expoPushToken;
+      if (pushToken) {
+        if (totalLogs === 1) {
+          await sendExpoPush(pushToken, "Welcome to VitalTrack! 🎉", "First log recorded. Your health journey starts now!");
+        } else if (totalLogs % 7 === 0) {
+          const hasStreak = await checkStreak(userId, 7);
+          if (hasStreak) {
+            await sendExpoPush(pushToken, "7-Day Streak! 🔥", `You've logged your weight every day for ${totalLogs >= 14 ? totalLogs / 7 : 1} week(s). Keep it up!`);
+          }
+        }
+
+        // Milestone: BMI just entered the Normal range
+        const prevBMI: number | undefined = userData.currentBMI;
+        if (prevBMI !== undefined && (prevBMI < 18.5 || prevBMI >= 25) && roundedBMI >= 18.5 && roundedBMI < 25) {
+          await sendExpoPush(pushToken, "Healthy BMI Achieved! 💚", `Your BMI is now ${roundedBMI} — right in the normal range!`);
+        }
+      }
+
       return null;
     } catch (error) {
-      console.error("Error updating user profile:", error);
+      console.error("Error in onWeightLogCreated:", error);
       return null;
     }
+  });
+
+// ─── Scheduled: daily reminder at 08:00 UTC ──────────────────────────────────
+// Queries all users with notifications enabled who haven't logged today,
+// and sends a reminder via Expo Push API.
+export const sendDailyReminders = functions.pubsub
+  .schedule("0 8 * * *")
+  .timeZone("UTC")
+  .onRun(async () => {
+    const todayStart = new Date();
+    todayStart.setUTCHours(0, 0, 0, 0);
+
+    const usersSnap = await db
+      .collection("users")
+      .where("notificationsEnabled", "==", true)
+      .get();
+
+    const tasks = usersSnap.docs.map(async (userDoc) => {
+      const data = userDoc.data();
+      const token: string | undefined = data.expoPushToken;
+      if (!token) return;
+
+      // Skip users who already logged today
+      const lastUpdated: admin.firestore.Timestamp | undefined = data.lastUpdated;
+      if (lastUpdated && lastUpdated.toDate() >= todayStart) return;
+
+      await sendExpoPush(token, "VitalTrack Reminder", "Don't forget to log your weight today! 📊");
+    });
+
+    await Promise.allSettled(tasks);
+    console.log(`Daily reminders sent to eligible users (${usersSnap.size} checked)`);
+    return null;
   });
 
 // HTTP function to verify that functions are deployed and running
