@@ -126,9 +126,17 @@ export default function DashboardScreen() {
       <View style={styles.header}>
         <View style={styles.headerTop}>
           <Text style={styles.greeting}>Hello, {user?.email}</Text>
-          <TouchableOpacity onPress={handleSignOut} style={styles.logoutButton}>
-            <Text style={styles.logoutText}>Sign Out</Text>
-          </TouchableOpacity>
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              onPress={() => router.push("/notification-settings")}
+              style={styles.iconButton}
+            >
+              <Text style={styles.iconButtonText}>🔔</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={handleSignOut} style={styles.logoutButton}>
+              <Text style={styles.logoutText}>Sign Out</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* User Stats: Weight, BMI, Trend */}
@@ -237,7 +245,10 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
   header: { marginBottom: 10, marginTop: 40 },
   headerTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 15 },
-  greeting: { fontSize: 18, fontWeight: "bold", maxWidth: "70%" },
+  greeting: { fontSize: 18, fontWeight: "bold", maxWidth: "55%" },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  iconButton: { padding: 8, backgroundColor: "#fff", borderRadius: 8, elevation: 1 },
+  iconButtonText: { fontSize: 16 },
   logoutButton: { padding: 8, backgroundColor: "#FF3B30", borderRadius: 5 },
   logoutText: { color: "#fff", fontWeight: "600", fontSize: 12 },
   stats: { flexDirection: "row", justifyContent: "space-between", marginBottom: 8, gap: 8 },

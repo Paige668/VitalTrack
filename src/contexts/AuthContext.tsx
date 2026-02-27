@@ -1,8 +1,10 @@
 // src/contexts/AuthContext.tsx
 import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
 import { User, onAuthStateChanged } from "firebase/auth";
-import { auth } from "../config/firebase";
+import { auth, db } from "../config/firebase";
+import { doc, setDoc } from "firebase/firestore";
 import { useRouter, useSegments, useRootNavigationState } from "expo-router";
+import { registerForPushNotificationsAsync } from "../utils/notifications";
 
 interface AuthContextType {
   user: User | null;
@@ -22,11 +24,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const navigationState = useRootNavigationState();
 
   useEffect(() => {
-    // Listen for Firebase authentication state changes
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       console.log("🔥 [AuthContext] State Changed:", currentUser ? currentUser.email : "No User");
       setUser(currentUser);
       setLoading(false);
+
+      // Register push token whenever a user signs in
+      if (currentUser) {
+        const token = await registerForPushNotificationsAsync();
+        if (token) {
+          await setDoc(
+            doc(db, "users", currentUser.uid),
+            { expoPushToken: token },
+            { merge: true }
+          );
+        }
+      }
     });
 
     return () => unsubscribe();
