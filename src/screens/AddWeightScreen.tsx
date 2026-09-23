@@ -5,10 +5,11 @@ import { db, auth } from '../config/firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { router } from 'expo-router';
 import { z } from 'zod';
+import { parseDecimalInput } from '../utils/number';
 
 const weightLogSchema = z.object({
   weight: z
-    .number({ invalid_type_error: 'Weight must be a valid number' })
+    .number({ error: 'Weight must be a valid number' })
     .min(20, 'Weight must be at least 20 kg')
     .max(300, 'Weight must be less than 300 kg'),
   note: z
@@ -27,13 +28,13 @@ export default function AddWeightScreen() {
     if (!auth.currentUser) return;
 
     const parsed = weightLogSchema.safeParse({
-      weight: parseFloat(weight),
+      weight: parseDecimalInput(weight),
       note: note || undefined,
     });
 
     if (!parsed.success) {
       const fieldErrors: { weight?: string; note?: string } = {};
-      parsed.error.errors.forEach((err) => {
+      parsed.error.issues.forEach((err) => {
         const field = err.path[0] as 'weight' | 'note';
         fieldErrors[field] = err.message;
       });
