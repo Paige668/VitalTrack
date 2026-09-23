@@ -5,6 +5,7 @@ export default function AppLayout() {
     <Stack>
       <Stack.Screen name="dashboard" options={{ title: 'VitalTrack' }} />
       <Stack.Screen name="add-weight" options={{ title: 'Log Weight', presentation: 'modal' }} />
+      <Stack.Screen name="settings" options={{ title: 'Settings' }} />
     </Stack>
   );
 }

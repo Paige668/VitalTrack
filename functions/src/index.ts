@@ -2,6 +2,7 @@
 import * as functions from "firebase-functions/v1";
 import * as admin from "firebase-admin";
 import { z } from "zod";
+import { calculateBMI, getBMICategory } from "./stats";
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -64,8 +65,9 @@ async function checkStreak(userId: string, days: number): Promise<boolean> {
 }
 
 // ─── Trigger: on new weight log ──────────────────────────────────────────────
-// Validates with Zod, calculates BMI, runs 7-day trend analysis,
-// and fires milestone push notifications when thresholds are reached.
+// Validates with Zod, runs 7-day trend analysis, and fires milestone
+// push notifications when thresholds are reached. BMI is derived on the
+// client from currentWeight and heightCm, so it is not stored here.
 export const onWeightLogCreated = functions.firestore
   .document("users/{userId}/weight_logs/{logId}")
   .onCreate(async (snapshot, context) => {
@@ -84,12 +86,8 @@ export const onWeightLogCreated = functions.firestore
       const userRef = db.doc(`users/${userId}`);
       const userDoc = await userRef.get();
       const userData = userDoc.data() ?? {};
-      const heightM: number = userData.height ?? 1.75;
 
-      // 2. BMI
-      const roundedBMI = parseFloat((newWeight / (heightM * heightM)).toFixed(2));
-
-      // 3. 7-day trend analysis
+      // 2. 7-day trend analysis
       const logsSnap = await db
         .collection(`users/${userId}/weight_logs`)
         .orderBy("createdAt", "desc")
@@ -105,28 +103,27 @@ export const onWeightLogCreated = functions.firestore
         (recentWeights.reduce((sum, w) => sum + w, 0) / recentWeights.length).toFixed(2)
       );
 
-      // 4. Total log count (for first-log milestone)
+      // 3. Total log count (for first-log milestone)
       const countSnap = await db
         .collection(`users/${userId}/weight_logs`)
         .count()
         .get();
       const totalLogs = countSnap.data().count;
 
-      // 5. Persist aggregates
+      // 4. Persist aggregates
       await userRef.set({
         currentWeight: newWeight,
-        currentBMI: roundedBMI,
         weightTrend: trend,
         avgWeight7d,
         lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
 
       console.log(
-        `Updated user ${userId}: Weight=${newWeight}kg, BMI=${roundedBMI}, ` +
+        `Updated user ${userId}: Weight=${newWeight}kg, ` +
         `Trend=${trend}, 7d-avg=${avgWeight7d}kg, totalLogs=${totalLogs}`
       );
 
-      // 6. Milestone push notifications
+      // 5. Milestone push notifications
       const pushToken: string | undefined = userData.expoPushToken;
       if (pushToken) {
         if (totalLogs === 1) {
@@ -139,9 +136,14 @@ export const onWeightLogCreated = functions.firestore
         }
 
         // Milestone: BMI just entered the Normal range
-        const prevBMI: number | undefined = userData.currentBMI;
-        if (prevBMI !== undefined && (prevBMI < 18.5 || prevBMI >= 25) && roundedBMI >= 18.5 && roundedBMI < 25) {
-          await sendExpoPush(pushToken, "Healthy BMI Achieved! 💚", `Your BMI is now ${roundedBMI} — right in the normal range!`);
+        const heightCm: number | undefined = userData.heightCm;
+        const prevWeight: number | undefined = userData.currentWeight;
+        if (heightCm && prevWeight !== undefined) {
+          const prevBMI = calculateBMI(prevWeight, heightCm);
+          const newBMI = calculateBMI(newWeight, heightCm);
+          if (getBMICategory(prevBMI) !== "normal" && getBMICategory(newBMI) === "normal") {
+            await sendExpoPush(pushToken, "Healthy BMI Achieved! 💚", `Your BMI is now ${newBMI} — right in the normal range!`);
+          }
         }
       }
 

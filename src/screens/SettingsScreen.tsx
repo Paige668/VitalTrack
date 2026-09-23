@@ -1,8 +1,9 @@
-// src/screens/NotificationSettingsScreen.tsx
+// src/screens/SettingsScreen.tsx
 import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
+  TextInput,
   Switch,
   StyleSheet,
   Alert,
@@ -10,40 +11,63 @@ import {
   ScrollView,
   ActivityIndicator,
 } from "react-native";
-import { doc, onSnapshot, setDoc } from "firebase/firestore";
+import { deleteField, doc, getDoc, setDoc } from "firebase/firestore";
+import { z } from "zod";
 import { db } from "../config/firebase";
 import { useAuth } from "../contexts/AuthContext";
 import { scheduleDailyReminder, cancelDailyReminder } from "../utils/notifications";
+import { parseDecimalInput } from "../utils/number";
 import { router } from "expo-router";
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = [0, 15, 30, 45];
 
-export default function NotificationSettingsScreen() {
+const heightSchema = z
+  .number({ error: "Height must be a valid number" })
+  .min(100, "Height must be at least 100 cm")
+  .max(250, "Height must be at most 250 cm");
+
+export default function SettingsScreen() {
   const { user } = useAuth();
+  const [height, setHeight] = useState("");
+  const [heightError, setHeightError] = useState<string>();
   const [enabled, setEnabled] = useState(false);
   const [reminderHour, setReminderHour] = useState(8);
   const [reminderMinute, setReminderMinute] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Load current settings from Firestore
+  // Read once rather than subscribe: a live listener would overwrite the
+  // form whenever a Cloud Function updates the same document.
   useEffect(() => {
     if (!user) return;
-    const unsub = onSnapshot(doc(db, "users", user.uid), (snap) => {
-      if (snap.exists()) {
+    getDoc(doc(db, "users", user.uid))
+      .then((snap) => {
         const data = snap.data();
+        if (!data) return;
+        setHeight(data.heightCm ? String(data.heightCm) : "");
         setEnabled(data.notificationsEnabled ?? false);
         setReminderHour(data.reminderHour ?? 8);
         setReminderMinute(data.reminderMinute ?? 0);
-      }
-      setLoading(false);
-    });
-    return unsub;
+      })
+      .catch((error) => console.error("Failed to load settings:", error))
+      .finally(() => setLoading(false));
   }, [user]);
 
   const handleSave = async () => {
     if (!user) return;
+
+    // Height is optional; an empty field removes it and hides the BMI.
+    let heightCm: number | undefined;
+    if (height.trim() !== "") {
+      const parsed = heightSchema.safeParse(parseDecimalInput(height));
+      if (!parsed.success) {
+        setHeightError(parsed.error.issues[0].message);
+        return;
+      }
+      heightCm = parsed.data;
+    }
+
     setSaving(true);
     try {
       if (enabled) {
@@ -54,7 +78,12 @@ export default function NotificationSettingsScreen() {
 
       await setDoc(
         doc(db, "users", user.uid),
-        { notificationsEnabled: enabled, reminderHour, reminderMinute },
+        {
+          heightCm: heightCm ?? deleteField(),
+          notificationsEnabled: enabled,
+          reminderHour,
+          reminderMinute,
+        },
         { merge: true }
       );
 
@@ -62,7 +91,7 @@ export default function NotificationSettingsScreen() {
         "Saved",
         enabled
           ? `Daily reminder set for ${reminderHour}:${String(reminderMinute).padStart(2, "0")}`
-          : "Notifications disabled"
+          : "Settings saved"
       );
       router.back();
     } catch (error: any) {
@@ -82,8 +111,21 @@ export default function NotificationSettingsScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.title}>Notification Settings</Text>
+      <Text style={styles.sectionTitle}>Profile</Text>
+      <View style={styles.card}>
+        <Text style={styles.rowLabel}>Height (cm)</Text>
+        <Text style={styles.rowSub}>Used to calculate your BMI</Text>
+        <TextInput
+          placeholder="e.g. 172"
+          keyboardType="numeric"
+          value={height}
+          onChangeText={(v) => { setHeight(v); setHeightError(undefined); }}
+          style={[styles.input, heightError ? styles.inputError : null]}
+        />
+        {heightError ? <Text style={styles.errorText}>{heightError}</Text> : null}
+      </View>
 
+      <Text style={styles.sectionTitle}>Reminders</Text>
       {/* Master toggle */}
       <View style={styles.row}>
         <View>
@@ -153,9 +195,26 @@ export default function NotificationSettingsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#f5f5f5" },
-  content: { padding: 20, paddingTop: 30 },
+  content: { padding: 20 },
   center: { flex: 1, justifyContent: "center", alignItems: "center" },
-  title: { fontSize: 22, fontWeight: "700", marginBottom: 24, color: "#1a1a1a" },
+  sectionTitle: { fontSize: 13, fontWeight: "600", color: "#888", textTransform: "uppercase", marginBottom: 8, marginLeft: 4 },
+  card: {
+    backgroundColor: "#fff",
+    padding: 16,
+    borderRadius: 12,
+    marginBottom: 24,
+    elevation: 1,
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: "#ddd",
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 16,
+    marginTop: 12,
+  },
+  inputError: { borderColor: "#FF3B30" },
+  errorText: { color: "#FF3B30", fontSize: 13, marginTop: 6 },
   row: {
     flexDirection: "row",
     justifyContent: "space-between",
