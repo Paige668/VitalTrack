@@ -1,127 +1,157 @@
-# VitalTrack 🏥
+# VitalTrack
 
-A modern, cross-platform health tracking application built with **React Native (Expo)** and **Firebase**, designed to demonstrate a scalable, serverless architecture for healthcare solutions.
+[![CI](https://github.com/Paige668/VitalTrack/actions/workflows/ci.yml/badge.svg)](https://github.com/Paige668/VitalTrack/actions/workflows/ci.yml)
 
-This project demonstrates proficiency in mobile development, cloud infrastructure, and data security, serving as a technical showcase of modern full-stack capabilities.
+A weight tracking app built with React Native (Expo) and Firebase. Users log their weight, see their current BMI, 7-day average and trend, and can get a daily reminder on days they have not logged yet.
 
-## 📱 Features
+## Features
 
--   **Authentication & Security**:
-    -   Secure Email/Password Sign-up & Login using Firebase Auth.
-    -   **Per-user Access Control**: Enforced by Firestore Security Rules (users can only read/write their own records).
--   **Health Tracking**:
-    -   **Add Entry**: Log daily weight and mood notes with **Zod schema validation** (range checks, length limits) and inline field-level error messages.
-    -   **Delete Entry**: Long-press any history item to delete incorrect records.
-    -   Real-time data synchronization across devices using Firestore listeners (`onSnapshot`).
--   **Data Visualization**:
-    -   **Interactive Charts**: Visualizes weight trends over the last 7 days using `react-native-chart-kit` (SVG-based), with chart data derived via `useMemo` to avoid redundant computation.
-    -   **Dashboard**: Displays current weight, calculated **BMI**, **7-day rolling average**, and a **trend indicator** (↑ Rising / ↓ Falling / → Stable).
-    -   **Smart Indicators**: Color-coded BMI indicators (Underweight / Normal / Overweight / Obese) for instant health status assessment.
--   **Backend Logic**:
-    -   **Cloud Functions (Node.js)**: Firestore-triggered function that validates incoming data with **Zod**, auto-calculates BMI, and runs **7-day trend analysis** (average weight + trend direction) on every new log entry.
+- Email/password sign-up and sign-in with Firebase Auth. The session survives app restarts.
+- Log a weight with an optional note. Input is validated with Zod in the form, by the Firestore security rules, and again in a Cloud Function.
+- Dashboard with current weight, BMI, 7-day average, trend and a chart of the last 7 entries. It updates in real time through Firestore `onSnapshot` listeners.
+- BMI is calculated from the height entered in Settings. Without a height the dashboard asks for one instead of guessing.
+- Long-press an entry to delete it. The stats are recalculated.
+- Daily reminder at a time of the user's choice, skipped on days that already have an entry.
+- Milestone push notifications: first entry, 7-day streak, BMI reaching the normal range.
 
-## 💡 Engineering Highlights
+## Tech stack
 
--   **Real-time Synchronization**: Implemented via Firestore `onSnapshot` for responsive UX with predictable state updates.
--   **NoSQL Modeling**: Optimized for read-heavy mobile flows using denormalized `users/{userId}` + `weight_logs` subcollections. Aggregates (BMI, trend, 7-day avg) are written back to the user document by Cloud Functions for instant client reads.
--   **Schema Validation at Every Layer**: `Zod` enforces data contracts on both the client (form submission) and the server (Cloud Function input), ensuring only valid data ever reaches Firestore.
--   **Render Performance**: `useMemo` memoizes chart data derivation; `useCallback` stabilizes event handlers and `FlatList` render functions to prevent unnecessary re-renders on low-end devices.
--   **Security-First Approach**: Applied least-privilege Firestore rules with authenticated access patterns, backed by server-side Zod validation as a second line of defence.
--   **UX/UI Considerations**: Includes loading/empty/error states and inline validation feedback for a smooth, forgiving user experience.
+- **App:** React Native 0.81, Expo SDK 54, Expo Router 6, TypeScript, Zod 4, react-native-chart-kit
+- **Backend:** Firebase Auth, Cloud Firestore, Cloud Functions (Node.js 22, TypeScript)
+- **Testing:** Vitest for unit tests, `@firebase/rules-unit-testing` with the Firestore emulator for security rules
+- **CI:** GitHub Actions runs the typecheck, unit tests, functions build and rules tests on every push and pull request
 
-## 🛠 Tech Stack
+## How it works
 
--   **Frontend**: React Native, Expo (SDK 54), TypeScript
--   **Routing**: Expo Router (v4) - File-based routing
--   **Validation**: `Zod` — client-side form validation & server-side Cloud Function input validation
--   **Visualization**: `react-native-chart-kit`, `react-native-svg`
--   **Backend (BaaS)**: Firebase
-    -   **Authentication**: User identity management
-    -   **Cloud Firestore**: NoSQL real-time database
-    -   **Cloud Functions**: Serverless Node.js triggers (BMI calculation, trend analysis)
--   **State Management**: React Context API + Hooks (`useMemo`, `useCallback`)
+### Data model
 
-## 📂 Project Structure
+| Path | Written by | Fields |
+|---|---|---|
+| `users/{uid}` | App | `heightCm`, `notificationsEnabled`, `reminderHour`, `reminderMinute`, `expoPushToken` |
+| `users/{uid}` | Cloud Functions | `currentWeight`, `weightTrend`, `avgWeight7d`, `lastUpdated` |
+| `users/{uid}/weight_logs/{logId}` | App | `weight`, `note`, `createdAt` (server timestamp) |
+
+The dashboard reads the aggregates from the user document instead of computing them from the logs.
+
+### Cloud Functions
+
+- `onWeightLogCreated`: validates the new entry with Zod (and deletes it if invalid), recomputes the stats from the latest 7 entries, and sends milestone notifications to users who have them turned on.
+- `onWeightLogDeleted`: recomputes the stats, or clears them when no entries are left.
+
+The calculations live in [functions/src/stats.ts](functions/src/stats.ts) without Firebase imports, so they are unit tested directly.
+
+### Validation and security
+
+| Layer | Tool | Checks |
+|---|---|---|
+| Form | Zod | Weight 20–300 kg, note up to 200 characters, height 100–250 cm. Errors are shown under the field. |
+| Database | [Firestore security rules](firestore.rules) | Users can only access their own documents. The app can only write the profile fields listed above, with type and range checks. Entries may only contain `weight`, an optional `note` and a server-set `createdAt`, and cannot be edited. |
+| Server | Zod in the Cloud Function | The same schema. Catches documents written outside the app, such as from the console. |
+
+The rules are covered by [tests/firestore.rules.test.ts](tests/firestore.rules.test.ts), which run against the emulator in CI.
+
+## Design decisions and trade-offs
+
+- **Stats are stored, not computed on read.** A Cloud Function writes the current weight, trend and average to the user document so the dashboard reads a single document. The cost is that the numbers update a moment after an entry is saved rather than instantly.
+- **Stats are recomputed from the logs on every change.** Firestore triggers can be delivered more than once and out of order, so each run rebuilds the stats from the latest entries instead of adjusting them based on the event. Running it twice gives the same result. It costs one small query per write.
+- **BMI is calculated in the app.** It depends on both the latest weight and the height. Computing it on the client means a height change shows up immediately without another trigger. The formula is duplicated in the app and in the functions (for the milestone notification) because the two are built and deployed separately.
+- **Entries are immutable.** The app can create and delete entries but not edit them. This keeps the rules and the stats logic simple; a wrong entry is deleted and logged again.
+- **Reminders are local notifications.** They fire in the user's time zone and work in Expo Go without a push token. A repeating daily notification cannot skip one day, so the app schedules single reminders for the next 7 days, leaves out today once there is an entry, and refreshes the schedule whenever the dashboard is opened.
+- **Notification permission is requested when reminders are turned on**, not at sign-in, so the user knows why the app is asking.
+- **Firebase config comes from environment variables.** The web config values are not secret (access is controlled by the security rules), but reading them from `.env` lets the app point at another project or at the local emulators without code changes.
+
+## Known limitations
+
+- The 7-day average and trend use the last 7 entries, not the last 7 calendar days.
+- If the app is not opened for a week, the scheduled reminders run out.
+- Milestone push notifications need a development build with an EAS project ID and have not yet been tested on a device. Remote push is not available in Expo Go on Android since SDK 53.
+- The functions use the v1 API (`firebase-functions/v1`); they have not been migrated to v2.
+- There is no password reset, and sign-in errors show Firebase's own messages.
+
+## Getting started
+
+### Prerequisites
+
+- Node.js 22 (the app itself also runs on Node 20)
+- Expo Go on your phone, or an iOS simulator / Android emulator
+- Java 21, only for the Firebase emulators
+
+### Install
+
+```bash
+git clone https://github.com/Paige668/VitalTrack.git
+cd VitalTrack
+npm install
+npm --prefix functions install
+```
+
+### Run locally with the emulators
+
+No Firebase project is needed.
+
+1. Create a `.env` file:
+
+   ```bash
+   EXPO_PUBLIC_FIREBASE_API_KEY=demo-key
+   EXPO_PUBLIC_FIREBASE_PROJECT_ID=demo-vitaltrack
+   # localhost for a simulator; your computer's LAN IP for a physical phone
+   EXPO_PUBLIC_EMULATOR_HOST=localhost
+   ```
+
+2. Start Auth, Firestore and Functions (the Emulator UI is at http://localhost:4000):
+
+   ```bash
+   npm run emulators
+   ```
+
+3. In another terminal, start the app and scan the QR code with Expo Go:
+
+   ```bash
+   npx expo start
+   ```
+
+### Run with your own Firebase project
+
+1. In the [Firebase Console](https://console.firebase.google.com/), create a project, enable Email/Password sign-in and create a Firestore database. Cloud Functions requires the Blaze plan.
+2. Add a web app and copy its config into `.env`, using `.env.example` as the template.
+3. Deploy the rules and functions:
+
+   ```bash
+   npx firebase login
+   npx firebase use --add
+   npx firebase deploy --only firestore:rules,functions
+   ```
+
+4. Start the app with `npx expo start`.
+
+### Tests
+
+```bash
+npm test                      # app unit tests
+npm --prefix functions test   # Cloud Functions unit tests
+npm run test:rules            # security rules; starts the Firestore emulator (Java 21)
+```
+
+## Project structure
 
 ```
 VitalTrack/
-├── app/                  # Expo Router pages (File-based navigation)
-│   ├── (auth)/           # Authentication routes (Login)
-│   ├── (app)/            # Protected application routes (Dashboard, Add Weight)
-│   └── _layout.tsx       # Root layout configuration
+├── app/                   # Expo Router routes
+│   ├── (auth)/            # login
+│   └── (app)/             # dashboard, add-weight, settings
 ├── src/
-│   ├── config/           # Firebase initialization & config
-│   ├── contexts/         # React Contexts (Global Auth State)
-│   ├── screens/          # UI Components & Screens
-│   └── types/            # TypeScript interfaces & models (WeightLog, UserProfile, WeightTrend)
-├── functions/            # Firebase Cloud Functions (BMI calculation, trend analysis)
-└── firestore.rules       # Database Security Rules
+│   ├── config/            # Firebase setup, env config, emulator switch
+│   ├── contexts/          # AuthContext: session state and route guard
+│   ├── hooks/             # useReminderSchedule
+│   ├── screens/           # Login, Dashboard, AddWeight, Settings
+│   ├── types/             # WeightLog, UserProfile
+│   └── utils/             # BMI, input parsing, notifications, reminder times
+├── functions/src/         # Cloud Functions (index.ts) and stats helpers (stats.ts)
+├── tests/                 # Firestore security rules tests
+├── firestore.rules
+└── firebase.json
 ```
 
-## 🚀 Getting Started
+## Author
 
-### Prerequisites
--   Node.js (v18+)
--   Expo Go app on your mobile device (iOS/Android)
-
-### Installation
-
-1.  **Clone the repository:**
-    ```bash
-    git clone https://github.com/Paige668/VitalTrack.git
-    cd VitalTrack
-    ```
-
-2.  **Install dependencies:**
-    ```bash
-    npm install
-    ```
-
-3.  **Configure Firebase:**
-    -   Create a project in the [Firebase Console](https://console.firebase.google.com/).
-    -   Enable **Authentication** (Email/Password).
-    -   Enable **Firestore Database**.
-    -   Create a Web App in Project Settings and copy the config object.
-    -   Paste your configuration into `src/config/firebase.ts`.
-
-4.  **Run the application:**
-    ```bash
-    npx expo start -c
-    ```
-    -   Scan the QR code with the **Expo Go** app on your phone.
-
-## 🔐 Security & Architecture
-
-### Database Schema (NoSQL)
-The database is designed for read-heavy mobile usage using **denormalization**:
-
--   **Collection `users`**: Stores user profile and computed aggregates (current weight, BMI, 7-day average, weight trend). These fields are kept up-to-date by Cloud Functions on every new log entry, enabling instant dashboard reads without extra queries.
--   **Sub-collection `weight_logs`**: Stores individual historical entries.
-
-### Data Validation Strategy
-
-Validation is enforced at two independent layers:
-
-| Layer | Tool | Scope |
-|---|---|---|
-| Client (form) | `Zod` | Weight range (20–300 kg), note length (max 200 chars) |
-| Server (Cloud Function) | `Zod` | Same schema applied to raw Firestore document data before processing |
-| Database | Firestore Security Rules | Authentication & per-user document ownership |
-
-### Security Rules
-Strict Firestore rules ensure data isolation (rules also validate document ownership and restrict writes to expected fields):
-
-```javascript
-match /users/{userId} {
-  allow read, write: if request.auth != null && request.auth.uid == userId;
-}
-```
-
-## 👤 Author
-
-**Congcong Bi**
--   Portfolio: [github.com/Paige668](https://github.com/Paige668)
--   Role: Full-Stack Engineer / HealthTech Enthusiast
-
----
-*Built with ❤️ for better health.*
+Congcong Bi · [github.com/Paige668](https://github.com/Paige668)
