@@ -1,13 +1,12 @@
 // functions/src/index.ts
 import * as functions from "firebase-functions/v1";
-import * as admin from "firebase-admin";
+import { initializeApp } from "firebase-admin/app";
+import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { z } from "zod";
-import { calculateBMI, getBMICategory } from "./stats";
+import { calculateBMI, getBMICategory, summarizeWeights, WeightSummary } from "./stats";
 
-admin.initializeApp();
-const db = admin.firestore();
-
-type WeightTrend = "increasing" | "decreasing" | "stable";
+initializeApp();
+const db = getFirestore();
 
 const weightLogSchema = z.object({
   weight: z.number().min(20, "Weight must be at least 20 kg").max(300, "Weight must be less than 300 kg"),
@@ -15,12 +14,42 @@ const weightLogSchema = z.object({
   createdAt: z.any(),
 });
 
-function calcTrend(weights: number[]): WeightTrend {
-  if (weights.length < 2) return "stable";
-  const delta = weights[0] - weights[weights.length - 1];
-  if (delta > 0.5) return "increasing";
-  if (delta < -0.5) return "decreasing";
-  return "stable";
+/**
+ * Rebuilds the aggregates on users/{userId} from the latest 7 logs.
+ * Firestore triggers are delivered at least once and in no guaranteed
+ * order, so the stats are recomputed from the logs rather than updated
+ * from the event that fired. Running it twice gives the same result.
+ */
+async function recomputeUserStats(userId: string): Promise<WeightSummary | null> {
+  const logsSnap = await db
+    .collection(`users/${userId}/weight_logs`)
+    .orderBy("createdAt", "desc")
+    .limit(7)
+    .get();
+
+  const recentWeights = logsSnap.docs
+    .map((d) => d.data().weight)
+    .filter((w): w is number => typeof w === "number");
+
+  const summary = summarizeWeights(recentWeights);
+  const userRef = db.doc(`users/${userId}`);
+
+  if (!summary) {
+    // No logs left: clear the stats so the dashboard shows placeholders
+    await userRef.set({
+      currentWeight: FieldValue.delete(),
+      weightTrend: FieldValue.delete(),
+      avgWeight7d: FieldValue.delete(),
+      lastUpdated: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return null;
+  }
+
+  await userRef.set({
+    ...summary,
+    lastUpdated: FieldValue.serverTimestamp(),
+  }, { merge: true });
+  return summary;
 }
 
 /**
@@ -54,8 +83,8 @@ async function checkStreak(userId: string, days: number): Promise<boolean> {
 
     const snap = await db
       .collection(`users/${userId}/weight_logs`)
-      .where("createdAt", ">=", admin.firestore.Timestamp.fromDate(dayStart))
-      .where("createdAt", "<=", admin.firestore.Timestamp.fromDate(dayEnd))
+      .where("createdAt", ">=", Timestamp.fromDate(dayStart))
+      .where("createdAt", "<=", Timestamp.fromDate(dayEnd))
       .limit(1)
       .get();
 
@@ -65,7 +94,7 @@ async function checkStreak(userId: string, days: number): Promise<boolean> {
 }
 
 // ─── Trigger: on new weight log ──────────────────────────────────────────────
-// Validates with Zod, runs 7-day trend analysis, and fires milestone
+// Validates with Zod, recomputes the 7-day stats, and fires milestone
 // push notifications when thresholds are reached. BMI is derived on the
 // client from currentWeight and heightCm, so it is not stored here.
 export const onWeightLogCreated = functions.firestore
@@ -83,25 +112,13 @@ export const onWeightLogCreated = functions.firestore
     const { weight: newWeight } = parseResult.data;
 
     try {
-      const userRef = db.doc(`users/${userId}`);
-      const userDoc = await userRef.get();
+      // Read the profile before recomputing, so the BMI milestone can
+      // compare against the weight from before this log.
+      const userDoc = await db.doc(`users/${userId}`).get();
       const userData = userDoc.data() ?? {};
 
-      // 2. 7-day trend analysis
-      const logsSnap = await db
-        .collection(`users/${userId}/weight_logs`)
-        .orderBy("createdAt", "desc")
-        .limit(7)
-        .get();
-
-      const recentWeights = logsSnap.docs
-        .map((d) => d.data().weight as number)
-        .filter((w) => typeof w === "number");
-
-      const trend: WeightTrend = calcTrend(recentWeights);
-      const avgWeight7d = parseFloat(
-        (recentWeights.reduce((sum, w) => sum + w, 0) / recentWeights.length).toFixed(2)
-      );
+      // 2. Recompute 7-day stats
+      const summary = await recomputeUserStats(userId);
 
       // 3. Total log count (for first-log milestone)
       const countSnap = await db
@@ -110,20 +127,12 @@ export const onWeightLogCreated = functions.firestore
         .get();
       const totalLogs = countSnap.data().count;
 
-      // 4. Persist aggregates
-      await userRef.set({
-        currentWeight: newWeight,
-        weightTrend: trend,
-        avgWeight7d,
-        lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true });
-
       console.log(
-        `Updated user ${userId}: Weight=${newWeight}kg, ` +
-        `Trend=${trend}, 7d-avg=${avgWeight7d}kg, totalLogs=${totalLogs}`
+        `Updated user ${userId}: Weight=${summary?.currentWeight}kg, ` +
+        `Trend=${summary?.weightTrend}, 7d-avg=${summary?.avgWeight7d}kg, totalLogs=${totalLogs}`
       );
 
-      // 5. Milestone push notifications
+      // 4. Milestone push notifications
       const pushToken: string | undefined = userData.expoPushToken;
       if (pushToken) {
         if (totalLogs === 1) {
@@ -154,6 +163,20 @@ export const onWeightLogCreated = functions.firestore
     }
   });
 
+// ─── Trigger: on deleted weight log ──────────────────────────────────────────
+// Keeps the dashboard stats in sync when an entry is removed.
+// Milestone notifications are only sent for new entries.
+export const onWeightLogDeleted = functions.firestore
+  .document("users/{userId}/weight_logs/{logId}")
+  .onDelete(async (_snapshot, context) => {
+    try {
+      await recomputeUserStats(context.params.userId);
+    } catch (error) {
+      console.error("Error in onWeightLogDeleted:", error);
+    }
+    return null;
+  });
+
 // ─── Scheduled: daily reminder at 08:00 UTC ──────────────────────────────────
 // Queries all users with notifications enabled who haven't logged today,
 // and sends a reminder via Expo Push API.
@@ -175,7 +198,7 @@ export const sendDailyReminders = functions.pubsub
       if (!token) return;
 
       // Skip users who already logged today
-      const lastUpdated: admin.firestore.Timestamp | undefined = data.lastUpdated;
+      const lastUpdated: Timestamp | undefined = data.lastUpdated;
       if (lastUpdated && lastUpdated.toDate() >= todayStart) return;
 
       await sendExpoPush(token, "VitalTrack Reminder", "Don't forget to log your weight today! 📊");

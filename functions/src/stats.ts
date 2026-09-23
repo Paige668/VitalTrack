@@ -17,3 +17,45 @@ export function getBMICategory(bmi: number): BMICategory {
   if (bmi < 30) return "overweight";
   return "obese";
 }
+
+export type WeightTrend = "increasing" | "decreasing" | "stable";
+
+// A change of more than this (kg) across the window counts as a trend.
+const TREND_THRESHOLD_KG = 0.5;
+
+export interface WeightSummary {
+  currentWeight: number;
+  weightTrend: WeightTrend;
+  avgWeight7d: number;
+}
+
+/**
+ * Compares the newest and oldest weight in the window.
+ * @param weights newest first
+ */
+export function calcTrend(weights: number[]): WeightTrend {
+  if (weights.length < 2) return "stable";
+  const delta = weights[0] - weights[weights.length - 1];
+  if (delta > TREND_THRESHOLD_KG) return "increasing";
+  if (delta < -TREND_THRESHOLD_KG) return "decreasing";
+  return "stable";
+}
+
+export function averageWeight(weights: number[]): number {
+  const sum = weights.reduce((total, w) => total + w, 0);
+  return Math.round((sum / weights.length) * 100) / 100;
+}
+
+/**
+ * Builds the dashboard aggregates from the most recent logs.
+ * Returns null when there are no logs left.
+ * @param weights newest first
+ */
+export function summarizeWeights(weights: number[]): WeightSummary | null {
+  if (weights.length === 0) return null;
+  return {
+    currentWeight: weights[0],
+    weightTrend: calcTrend(weights),
+    avgWeight7d: averageWeight(weights),
+  };
+}
