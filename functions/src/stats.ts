@@ -35,7 +35,8 @@ export interface WeightSummary {
  */
 export function calcTrend(weights: number[]): WeightTrend {
   if (weights.length < 2) return "stable";
-  const delta = weights[0] - weights[weights.length - 1];
+  // Round away floating point noise: 64.4 - 63.9 is 0.5000000000000071
+  const delta = Math.round((weights[0] - weights[weights.length - 1]) * 100) / 100;
   if (delta > TREND_THRESHOLD_KG) return "increasing";
   if (delta < -TREND_THRESHOLD_KG) return "decreasing";
   return "stable";
