@@ -14,10 +14,10 @@ Notifications.setNotificationHandler({
 });
 
 /**
- * Requests permission and returns the Expo Push Token.
- * Returns null if permission is denied or token cannot be obtained.
+ * Shows the system permission prompt if the user has not decided yet.
+ * Call it only in response to a user action, such as turning reminders on.
  */
-export async function registerForPushNotificationsAsync(): Promise<string | null> {
+export async function requestNotificationPermission(): Promise<boolean> {
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("default", {
       name: "default",
@@ -26,18 +26,22 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     });
   }
 
-  const { status: existingStatus } = await Notifications.getPermissionsAsync();
-  let finalStatus = existingStatus;
+  const current = await Notifications.getPermissionsAsync();
+  if (current.granted) return true;
+  if (!current.canAskAgain) return false;
 
-  if (existingStatus !== "granted") {
-    const { status } = await Notifications.requestPermissionsAsync();
-    finalStatus = status;
-  }
+  const { granted } = await Notifications.requestPermissionsAsync();
+  return granted;
+}
 
-  if (finalStatus !== "granted") {
-    console.log("[Notifications] Permission not granted");
-    return null;
-  }
+/**
+ * Returns the Expo Push Token without prompting for permission.
+ * Returns null if permission has not been granted or the token cannot be
+ * obtained (e.g. no EAS project ID, or Expo Go on Android).
+ */
+export async function getPushTokenIfPermitted(): Promise<string | null> {
+  const { granted } = await Notifications.getPermissionsAsync();
+  if (!granted) return null;
 
   try {
     const projectId =

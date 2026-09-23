@@ -7,6 +7,7 @@ import {
   Switch,
   StyleSheet,
   Alert,
+  Linking,
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
@@ -15,7 +16,12 @@ import { deleteField, doc, getDoc, setDoc } from "firebase/firestore";
 import { z } from "zod";
 import { db } from "../config/firebase";
 import { useAuth } from "../contexts/AuthContext";
-import { scheduleDailyReminder, cancelDailyReminder } from "../utils/notifications";
+import {
+  scheduleDailyReminder,
+  cancelDailyReminder,
+  getPushTokenIfPermitted,
+  requestNotificationPermission,
+} from "../utils/notifications";
 import { parseDecimalInput } from "../utils/number";
 import { router } from "expo-router";
 
@@ -54,6 +60,25 @@ export default function SettingsScreen() {
       .finally(() => setLoading(false));
   }, [user]);
 
+  // The system prompt can only be shown once. After a denial, point the user
+  // to the device settings instead of silently leaving reminders off.
+  const ensurePermission = async () => {
+    if (await requestNotificationPermission()) return true;
+    Alert.alert(
+      "Notifications are turned off",
+      "To get reminders, allow notifications for VitalTrack in your device settings.",
+      [
+        { text: "Not now", style: "cancel" },
+        { text: "Open Settings", onPress: () => Linking.openSettings() },
+      ]
+    );
+    return false;
+  };
+
+  const handleToggle = async (value: boolean) => {
+    setEnabled(value && (await ensurePermission()));
+  };
+
   const handleSave = async () => {
     if (!user) return;
 
@@ -68,6 +93,12 @@ export default function SettingsScreen() {
       heightCm = parsed.data;
     }
 
+    // Permission can be revoked in the system settings at any time
+    if (enabled && !(await ensurePermission())) {
+      setEnabled(false);
+      return;
+    }
+
     setSaving(true);
     try {
       if (enabled) {
@@ -76,6 +107,7 @@ export default function SettingsScreen() {
         await cancelDailyReminder();
       }
 
+      const expoPushToken = enabled ? await getPushTokenIfPermitted() : null;
       await setDoc(
         doc(db, "users", user.uid),
         {
@@ -83,6 +115,7 @@ export default function SettingsScreen() {
           notificationsEnabled: enabled,
           reminderHour,
           reminderMinute,
+          ...(expoPushToken && { expoPushToken }),
         },
         { merge: true }
       );
@@ -134,7 +167,7 @@ export default function SettingsScreen() {
         </View>
         <Switch
           value={enabled}
-          onValueChange={setEnabled}
+          onValueChange={handleToggle}
           trackColor={{ true: "#007AFF" }}
         />
       </View>

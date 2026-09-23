@@ -4,7 +4,7 @@ import { User, onAuthStateChanged } from "firebase/auth";
 import { auth, db } from "../config/firebase";
 import { doc, setDoc } from "firebase/firestore";
 import { useRouter, useSegments, useRootNavigationState } from "expo-router";
-import { registerForPushNotificationsAsync } from "../utils/notifications";
+import { getPushTokenIfPermitted } from "../utils/notifications";
 
 interface AuthContextType {
   user: User | null;
@@ -29,9 +29,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(currentUser);
       setLoading(false);
 
-      // Register push token whenever a user signs in
+      // Refresh the push token on sign-in, but only if permission was already
+      // granted. The prompt is shown when the user turns reminders on.
       if (currentUser) {
-        const token = await registerForPushNotificationsAsync();
+        const token = await getPushTokenIfPermitted();
         if (token) {
           await setDoc(
             doc(db, "users", currentUser.uid),

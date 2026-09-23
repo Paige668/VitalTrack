@@ -135,9 +135,9 @@ export const onWeightLogCreated = functions.firestore
         `Trend=${summary?.weightTrend}, 7d-avg=${summary?.avgWeight7d}kg, totalLogs=${totalLogs}`
       );
 
-      // 4. Milestone push notifications
+      // 4. Milestone push notifications, only for users who turned them on
       const pushToken: string | undefined = userData.expoPushToken;
-      if (pushToken) {
+      if (pushToken && userData.notificationsEnabled === true) {
         if (totalLogs === 1) {
           await sendExpoPush(pushToken, "Welcome to VitalTrack! 🎉", "First log recorded. Your health journey starts now!");
         } else if (totalLogs % 7 === 0) {
