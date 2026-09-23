@@ -7,6 +7,7 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
+    "emulators": "npm --prefix functions run build && firebase emulators:start --project demo-vitaltrack",
     "test": "vitest run --dir src",
     "test:rules": "firebase emulators:exec --only firestore --project demo-vitaltrack \"vitest run --dir tests\""
   },
