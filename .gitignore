@@ -40,3 +40,6 @@ package-lock.json # Only if you prefer yarn.lock, otherwise keep it. For this pr
 
 # TypeScript
 *.tsbuildinfo
+
+# Cloud Functions build output
+functions/lib/
