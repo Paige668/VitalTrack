@@ -68,7 +68,6 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  // ... (Styles remain unchanged)
   container: {
     flex: 1,
     justifyContent: "center",

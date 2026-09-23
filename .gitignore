@@ -33,11 +33,6 @@ yarn-error.log*
 *.swp
 *.swo
 
-# Temporary files
-npm
-package-lock.json # Only if you prefer yarn.lock, otherwise keep it. For this project we use npm so we keep it usually, but sometimes people ignore it. I will keep it un-ignored by default but list it here commented out.
-# package-lock.json
-
 # TypeScript
 *.tsbuildinfo
 
