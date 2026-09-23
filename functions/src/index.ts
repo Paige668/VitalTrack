@@ -103,10 +103,13 @@ export const onWeightLogCreated = functions.firestore
     const newData = snapshot.data();
     const userId = context.params.userId;
 
-    // 1. Validate with Zod
+    // 1. Validate with Zod. The security rules already reject malformed
+    // writes from the app; this catches anything written another way
+    // (console, scripts) so it never ends up in the stats.
     const parseResult = weightLogSchema.safeParse(newData);
     if (!parseResult.success) {
-      console.error("Invalid weight log data:", parseResult.error.flatten());
+      console.error(`Deleting invalid weight log ${snapshot.id}:`, parseResult.error.issues);
+      await snapshot.ref.delete();
       return null;
     }
     const { weight: newWeight } = parseResult.data;

@@ -2,15 +2,49 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // User Profile: Only the user themselves can read/write their own profile
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
 
-      // Weight Logs: Only the user themselves can read/write their own logs
-      // Recursive match for any subcollections
-      match /{document=**} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    // Profile fields the app is allowed to write. The rest of the document
+    // (currentWeight, weightTrend, avgWeight7d, lastUpdated) is computed by
+    // Cloud Functions, which use the Admin SDK and bypass these rules.
+    function clientProfileFields() {
+      return ['heightCm', 'notificationsEnabled', 'reminderHour', 'reminderMinute', 'expoPushToken'];
+    }
+
+    function isValidProfile(data) {
+      return (!('heightCm' in data) || (data.heightCm is number && data.heightCm >= 100 && data.heightCm <= 250))
+        && (!('notificationsEnabled' in data) || data.notificationsEnabled is bool)
+        && (!('reminderHour' in data) || (data.reminderHour is int && data.reminderHour >= 0 && data.reminderHour <= 23))
+        && (!('reminderMinute' in data) || (data.reminderMinute is int && data.reminderMinute >= 0 && data.reminderMinute <= 59))
+        && (!('expoPushToken' in data) || (data.expoPushToken is string && data.expoPushToken.size() <= 200));
+    }
+
+    // Mirrors the Zod schema used by the app and the Cloud Function
+    function isValidWeightLog(data) {
+      return data.keys().hasAll(['weight', 'createdAt'])
+        && data.keys().hasOnly(['weight', 'note', 'createdAt'])
+        && data.weight is number && data.weight >= 20 && data.weight <= 300
+        && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+        && data.createdAt == request.time;
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && request.resource.data.keys().hasOnly(clientProfileFields())
+        && isValidProfile(request.resource.data);
+      allow update: if isOwner(userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(clientProfileFields())
+        && isValidProfile(request.resource.data);
+
+      // Entries are immutable: a wrong entry is deleted and logged again,
+      // which keeps the history and the server-side stats simple.
+      match /weight_logs/{logId} {
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidWeightLog(request.resource.data);
       }
     }
   }
