@@ -7,6 +7,8 @@ import { collection, query, orderBy, onSnapshot, limit, doc, deleteDoc } from "f
 import { signOut } from "firebase/auth";
 import { WeightLog, UserProfile, WeightTrend } from "../types";
 import { calculateBMI, getBMICategory, BMICategory } from "../utils/bmi";
+import { cancelReminders } from "../utils/notifications";
+import { useReminderSchedule } from "../hooks/useReminderSchedule";
 import { router } from "expo-router";
 import { LineChart } from "react-native-chart-kit";
 
@@ -34,9 +36,21 @@ export default function DashboardScreen() {
   const currentWeight = userProfile?.currentWeight;
   const bmi = heightCm && currentWeight !== undefined ? calculateBMI(currentWeight, heightCm) : null;
 
+  // Whether the newest entry is from today. An entry that was just added has
+  // no server timestamp yet, so it counts as today.
+  const loggedToday = useMemo(() => {
+    if (logs.length === 0) return false;
+    const createdAt = logs[0].createdAt?.toDate?.() ?? new Date();
+    return createdAt.toDateString() === new Date().toDateString();
+  }, [logs]);
+
+  useReminderSchedule(userProfile, loggedToday, !loading);
+
   const handleSignOut = useCallback(async () => {
     try {
       await signOut(auth);
+      // Scheduled reminders belong to the device, not the account
+      await cancelReminders();
     } catch (error) {
       console.error("Sign Out Error:", error);
     }

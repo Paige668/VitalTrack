@@ -2,6 +2,7 @@
 import * as Notifications from "expo-notifications";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
+import { getReminderTimes } from "./reminders";
 
 // How notifications appear when the app is in the foreground
 Notifications.setNotificationHandler({
@@ -12,6 +13,10 @@ Notifications.setNotificationHandler({
     shouldSetBadge: false,
   }),
 });
+
+// How many days of reminders are scheduled ahead. The window moves forward
+// every time the dashboard is opened.
+const REMINDER_DAYS_AHEAD = 7;
 
 /**
  * Shows the system permission prompt if the user has not decided yet.
@@ -59,34 +64,46 @@ export async function getPushTokenIfPermitted(): Promise<string | null> {
   }
 }
 
-/**
- * Schedules a daily local reminder at the given hour and minute.
- * Cancels any previously scheduled reminders first.
- */
-export async function scheduleDailyReminder(
-  hour: number,
-  minute: number
-): Promise<void> {
-  await Notifications.cancelAllScheduledNotificationsAsync();
-  await Notifications.scheduleNotificationAsync({
-    content: {
-      title: "VitalTrack",
-      body: "Time to log your weight! Keep your streak going 💪",
-      sound: true,
-    },
-    trigger: {
-      type: Notifications.SchedulableTriggerInputTypes.DAILY,
-      hour,
-      minute,
-    },
-  });
-  console.log(`[Notifications] Daily reminder set for ${hour}:${String(minute).padStart(2, "0")}`);
+// Scheduling is async and can be triggered again before the previous run has
+// finished (settings and logs arrive in separate snapshots). Chaining the runs
+// stops them from interleaving and leaving duplicate or stale reminders.
+let scheduleQueue: Promise<void> = Promise.resolve();
+
+function runExclusive(task: () => Promise<void>): Promise<void> {
+  scheduleQueue = scheduleQueue.then(task, task);
+  return scheduleQueue;
 }
 
 /**
- * Cancels all scheduled local notifications.
+ * Schedules a one-off reminder at hour:minute for each of the next few days.
+ * A repeating daily trigger cannot skip a single day, so separate reminders
+ * are used and today's is left out once the user has logged.
  */
-export async function cancelDailyReminder(): Promise<void> {
-  await Notifications.cancelAllScheduledNotificationsAsync();
-  console.log("[Notifications] Daily reminder cancelled");
+export function scheduleReminders(
+  hour: number,
+  minute: number,
+  skipToday: boolean
+): Promise<void> {
+  return runExclusive(async () => {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+
+    const times = getReminderTimes(new Date(), hour, minute, skipToday, REMINDER_DAYS_AHEAD);
+    for (const date of times) {
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title: "VitalTrack",
+          body: "Time to log your weight! Keep your streak going 💪",
+          sound: true,
+        },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date },
+      });
+    }
+  });
+}
+
+/**
+ * Cancels all scheduled reminders.
+ */
+export function cancelReminders(): Promise<void> {
+  return runExclusive(() => Notifications.cancelAllScheduledNotificationsAsync());
 }

@@ -16,17 +16,15 @@ import { deleteField, doc, getDoc, setDoc } from "firebase/firestore";
 import { z } from "zod";
 import { db } from "../config/firebase";
 import { useAuth } from "../contexts/AuthContext";
-import {
-  scheduleDailyReminder,
-  cancelDailyReminder,
-  getPushTokenIfPermitted,
-  requestNotificationPermission,
-} from "../utils/notifications";
+import { getPushTokenIfPermitted, requestNotificationPermission } from "../utils/notifications";
 import { parseDecimalInput } from "../utils/number";
 import { router } from "expo-router";
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const MINUTES = [0, 15, 30, 45];
+
+const formatTime = (hour: number, minute: number) =>
+  `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 
 const heightSchema = z
   .number({ error: "Height must be a valid number" })
@@ -101,12 +99,8 @@ export default function SettingsScreen() {
 
     setSaving(true);
     try {
-      if (enabled) {
-        await scheduleDailyReminder(reminderHour, reminderMinute);
-      } else {
-        await cancelDailyReminder();
-      }
-
+      // The reminders themselves are scheduled by the dashboard
+      // (useReminderSchedule), which also knows whether today is logged.
       const expoPushToken = enabled ? await getPushTokenIfPermitted() : null;
       await setDoc(
         doc(db, "users", user.uid),
@@ -123,7 +117,7 @@ export default function SettingsScreen() {
       Alert.alert(
         "Saved",
         enabled
-          ? `Daily reminder set for ${reminderHour}:${String(reminderMinute).padStart(2, "0")}`
+          ? `Reminder set for ${formatTime(reminderHour, reminderMinute)} on days you haven't logged yet`
           : "Settings saved"
       );
       router.back();
@@ -163,7 +157,7 @@ export default function SettingsScreen() {
       <View style={styles.row}>
         <View>
           <Text style={styles.rowLabel}>Daily Reminder</Text>
-          <Text style={styles.rowSub}>Get a nudge to log your weight each day</Text>
+          <Text style={styles.rowSub}>A nudge on days you haven't logged yet</Text>
         </View>
         <Switch
           value={enabled}
@@ -209,7 +203,7 @@ export default function SettingsScreen() {
 
           <View style={styles.previewBox}>
             <Text style={styles.previewText}>
-              Reminder at {String(reminderHour).padStart(2, "0")}:{String(reminderMinute).padStart(2, "0")} every day
+              Reminder at {formatTime(reminderHour, reminderMinute)} unless you've already logged
             </Text>
           </View>
         </View>

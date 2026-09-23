@@ -180,38 +180,6 @@ export const onWeightLogDeleted = functions.firestore
     return null;
   });
 
-// ─── Scheduled: daily reminder at 08:00 UTC ──────────────────────────────────
-// Queries all users with notifications enabled who haven't logged today,
-// and sends a reminder via Expo Push API.
-export const sendDailyReminders = functions.pubsub
-  .schedule("0 8 * * *")
-  .timeZone("UTC")
-  .onRun(async () => {
-    const todayStart = new Date();
-    todayStart.setUTCHours(0, 0, 0, 0);
-
-    const usersSnap = await db
-      .collection("users")
-      .where("notificationsEnabled", "==", true)
-      .get();
-
-    const tasks = usersSnap.docs.map(async (userDoc) => {
-      const data = userDoc.data();
-      const token: string | undefined = data.expoPushToken;
-      if (!token) return;
-
-      // Skip users who already logged today
-      const lastUpdated: Timestamp | undefined = data.lastUpdated;
-      if (lastUpdated && lastUpdated.toDate() >= todayStart) return;
-
-      await sendExpoPush(token, "VitalTrack Reminder", "Don't forget to log your weight today! 📊");
-    });
-
-    await Promise.allSettled(tasks);
-    console.log(`Daily reminders sent to eligible users (${usersSnap.size} checked)`);
-    return null;
-  });
-
 // HTTP function to verify that functions are deployed and running
 export const helloWorld = functions.https.onRequest((request, response) => {
   response.send("VitalTrack Functions are alive!");
